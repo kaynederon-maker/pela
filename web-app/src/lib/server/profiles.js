@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { isAddress } from "viem";
+import { createNoteStore } from "./notes.js";
 
 export const ACCENTS = ["fawn", "sage", "blush"];
 const NONCE_TTL_MS = 10 * 60 * 1000;
@@ -58,9 +59,10 @@ const toProfile = (row) =>
     updatedAt: row.updated_at,
   };
 
-export function openRepo(path) {
+export function openRepo(path, { notesKey } = {}) {
   const db = new DatabaseSync(path);
   db.exec(SCHEMA);
+  const notes = notesKey ? createNoteStore(db, notesKey) : null;
   const q = {
     get: db.prepare("SELECT * FROM profiles WHERE address = ?"),
     list: db.prepare("SELECT * FROM profiles ORDER BY created_at DESC LIMIT ? OFFSET ?"),
@@ -90,6 +92,7 @@ export function openRepo(path) {
       q.addNonce.run(nonce, now);
     },
     consumeNonce: (nonce, now = Date.now()) => Boolean(q.takeNonce.get(nonce, now - NONCE_TTL_MS)),
+    notes,
     close: () => db.close(),
   };
 }

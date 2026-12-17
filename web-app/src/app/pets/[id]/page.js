@@ -3,8 +3,8 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { isAddress } from "viem";
-import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, KeyRound, Loader2, Pencil, Settings2, Stamp as StampIcon, Trash2, UserMinus, UserPlus } from "lucide-react";
+import { isAddress, zeroAddress } from "viem";
+import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, KeyRound, Loader2, LockKeyhole, Pencil, Settings2, ShieldAlert, ShieldCheck, Stamp as StampIcon, Trash2, UserMinus, UserPlus } from "lucide-react";
 import { useWallet } from "@/components/wallet/wallet-provider";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +18,7 @@ import { KINDS, PassportCard, Stamp } from "@/components/passport";
 import { EASE_OUT, Tilt } from "@/components/motion";
 import { loadLogs, loadPets, read, visiblePetIds } from "@/lib/chain";
 import { api } from "@/lib/client-api";
+import { hashNote, MAX_NOTE, newSalt, sameHash } from "@/lib/notes";
 import { cn } from "@/lib/utils";
 
 const toDateInput = (secs) => (secs ? new Date(Number(secs) * 1000).toISOString().slice(0, 10) : "");
@@ -49,8 +50,11 @@ function Pet() {
     const petId = BigInt(id);
     try {
       const [pet, logs, assigned] = await Promise.all([read("getPet", [petId]), loadLogs(petId), read("isAssigned", [petId, address])]);
-      const names = await displayNames([pet.owner, ...logs.map((l) => l.editor)]);
-      setState({ status: "ready", pet, logs, assigned, names });
+      const [names, notes] = await Promise.all([
+        displayNames([pet.owner, ...logs.flatMap((l) => [l.editor, l.updatedBy]).filter((a) => a !== zeroAddress)]),
+        api(`/api/pets/${id}/notes`).then((d) => d.notes).catch((e) => (e.status === 403 ? "private" : {})),
+      ]);
+      setState({ status: "ready", pet, logs, assigned, names, notes });
     } catch {
       setState({ status: "missing" });
     }
@@ -71,7 +75,7 @@ function Pet() {
     );
   }
 
-  const { pet, logs, assigned, names } = state;
+  const { pet, logs, assigned, names, notes } = state;
   const petId = BigInt(id);
   const me = address.toLowerCase();
   const isOwner = pet.owner.toLowerCase() === me;
@@ -97,7 +101,7 @@ function Pet() {
             {[
               ["Stamps", logs.length],
               ["Last visit", lastStamp ? fmtDate(lastStamp.timestamp) : "None yet"],
-              ["You are", isOwner ? "Holder" : assigned ? "Visa" : "Admin"],
+              ["You are", isOwner ? "Holder" : assigned ? "Visa" : roles.admin ? "Admin" : "Visitor"],
             ].map(([k, v]) => (
               <div key={k} className="bg-card px-2 py-4">
                 <dt className="mono-label text-[9.5px] text-muted-foreground">{k}</dt>
@@ -124,7 +128,7 @@ function Pet() {
             </div>
 
             <TabsContent value="stamps">
-              <StampBook logs={logs} names={names} canEditOwn={canLog} isAdmin={roles.admin} me={me} onDone={load} petName={pet.name} />
+              <StampBook logs={logs} names={names} notes={notes} canEditOwn={canLog} isAdmin={roles.admin} me={me} onDone={load} petName={pet.name} />
             </TabsContent>
             {canManage && (
               <TabsContent value="settings">
@@ -220,7 +224,7 @@ const pageTurn = {
   leave: (dir) => ({ opacity: 0, x: -28 * dir, rotate: -0.6 * dir }),
 };
 
-function StampBook({ logs, names, canEditOwn, isAdmin, me, onDone, petName }) {
+function StampBook({ logs, names, notes, canEditOwn, isAdmin, me, onDone, petName }) {
   const { write } = useWallet();
   const [filter, setFilter] = useState(-1);
   const [page, setPage] = useState(0);
@@ -291,6 +295,10 @@ function StampBook({ logs, names, canEditOwn, isAdmin, me, onDone, petName }) {
         <AnimatePresence initial={false} mode="popLayout">
           {shown.map((log, i) => {
             const author = names[log.editor.toLowerCase()] ?? short(log.editor);
+            const editedBy = log.updatedBy !== zeroAddress && log.updatedBy.toLowerCase() !== log.editor.toLowerCase()
+              ? names[log.updatedBy.toLowerCase()] ?? short(log.updatedBy)
+              : null;
+            const entry = notes === "private" ? null : notes?.[log.id];
             const mine = log.editor.toLowerCase() === me;
             const canEdit = isAdmin || (canEditOwn && mine);
             return (
@@ -304,16 +312,16 @@ function StampBook({ logs, names, canEditOwn, isAdmin, me, onDone, petName }) {
               >
                 <Stamp kind={Number(log.kind)} date={stampDate(log.timestamp)} rotate={i % 2 ? 6 : -7} size="sm" delay={0.05} />
                 <div className="min-w-0">
-                  <p className="text-[1.05rem] leading-snug whitespace-pre-wrap">{log.note}</p>
+                  <StampNote log={log} entry={entry} hidden={notes === "private"} />
                   <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
                     <span>
                       by <strong className="font-semibold text-foreground">{author}</strong>
                     </span>
-                    {log.updatedAt > 0n && <Badge variant="muted">edited</Badge>}
+                    {log.updatedAt > 0n && <Badge variant="muted">{editedBy ? `edited by ${editedBy}` : "edited"}</Badge>}
                   </p>
                   {canEdit && (
                     <div className="mt-3 flex gap-1">
-                      <StampDialog log={log} onDone={onDone} />
+                      <StampDialog log={log} initialNote={entry?.note} onDone={onDone} />
                       <ConfirmDialog
                         trigger={
                           <Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10">
@@ -321,7 +329,7 @@ function StampBook({ logs, names, canEditOwn, isAdmin, me, onDone, petName }) {
                           </Button>
                         }
                         title="Withdraw this stamp?"
-                        description="It disappears from the stamp book. The withdrawal itself is recorded on-chain."
+                        description="It disappears from the stamp book and its note is deleted from Pela's server. The chain only ever held an unreadable fingerprint of it."
                         confirmLabel="Withdraw stamp"
                         onConfirm={async () => {
                           const ok = await write("deleteCareLog", [BigInt(log.id)], "Stamp withdrawn");
@@ -357,19 +365,59 @@ function StampBook({ logs, names, canEditOwn, isAdmin, me, onDone, petName }) {
   );
 }
 
-function StampDialog({ petId, log, onDone }) {
-  const { write } = useWallet();
+function StampNote({ log, entry, hidden }) {
+  if (hidden) {
+    return (
+      <p className="flex items-center gap-2 text-muted-foreground italic">
+        <LockKeyhole className="size-4 shrink-0" /> Notes are private to the owner, their vets and admins.
+      </p>
+    );
+  }
+  if (!entry) return <p className="text-muted-foreground italic">This note isn't available on this server.</p>;
+  if (!sameHash(hashNote(entry.salt, entry.note), log.noteHash)) {
+    return (
+      <p className="flex items-center gap-2 font-semibold text-destructive">
+        <ShieldAlert className="size-4 shrink-0" /> This note doesn't match its on-chain fingerprint, so it isn't shown.
+      </p>
+    );
+  }
+  return (
+    <p className="text-[1.05rem] leading-snug whitespace-pre-wrap">
+      {entry.note}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <ShieldCheck className="ml-1.5 inline size-4 align-[-2px] text-muted-foreground" aria-label="Matches its on-chain fingerprint" />
+        </TooltipTrigger>
+        <TooltipContent>Matches the fingerprint stored on-chain, so nobody changed it.</TooltipContent>
+      </Tooltip>
+    </p>
+  );
+}
+
+function StampDialog({ petId, log, initialNote, onDone }) {
+  const { write, notify } = useWallet();
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState(log ? Number(log.kind) : 0);
-  const [note, setNote] = useState(log?.note ?? "");
+  const [note, setNote] = useState(initialNote ?? "");
   const [sending, setSending] = useState(false);
 
   async function submit(e) {
     e.preventDefault();
     setSending(true);
+    const text = note.trim();
+    const salt = newSalt();
+    const hash = hashNote(salt, text);
+    try {
+      const saved = await api("/api/notes", { method: "POST", body: { petId: Number(log ? log.petId : petId), note: text, salt } });
+      if (!sameHash(saved.hash, hash)) throw new Error("The server stored a different note. Nothing was sent to the chain.");
+    } catch (err) {
+      notify(err.message, "error");
+      setSending(false);
+      return;
+    }
     const ok = log
-      ? await write("updateCareLog", [BigInt(log.id), kind, note.trim()], "Stamp updated")
-      : await write("addCareLog", [petId, kind, note.trim()], "Stamped");
+      ? await write("updateCareLog", [BigInt(log.id), kind, hash], "Stamp updated")
+      : await write("addCareLog", [petId, kind, hash], "Stamped");
     setSending(false);
     if (ok) {
       if (!log) setNote("");
@@ -395,7 +443,7 @@ function StampDialog({ petId, log, onDone }) {
         <DialogHeader>
           <p className="mono-label text-primary-ink">{log ? "Correct a stamp" : "New stamp"}</p>
           <DialogTitle>{log ? "Edit this visit" : "What happened at this visit?"}</DialogTitle>
-          <DialogDescription>Signed by your wallet and dated by the block it lands in.</DialogDescription>
+          <DialogDescription>Signed by your wallet and dated by the block it lands in. The note stays private; only its fingerprint goes on-chain.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="grid gap-5">
           <div>
@@ -420,8 +468,8 @@ function StampDialog({ petId, log, onDone }) {
           </div>
           <div className="grid items-start gap-5 sm:grid-cols-[1fr_auto]">
             <div>
-              <Field as="textarea" label="Note" rows={4} value={note} onChange={(e) => setNote(e.target.value)} maxLength={280} required placeholder="Rabies booster, next one due in 12 months" />
-              <p className="mt-1.5 text-right font-mono text-[11px] text-muted-foreground">{note.length}/280</p>
+              <Field as="textarea" label="Note" rows={4} value={note} onChange={(e) => setNote(e.target.value)} maxLength={MAX_NOTE} required placeholder="Rabies booster, next one due in 12 months" />
+              <p className="mt-1.5 text-right font-mono text-[11px] text-muted-foreground">{note.length}/{MAX_NOTE}</p>
             </div>
             <div className="hidden place-items-center pt-6 sm:grid" aria-hidden>
               <AnimatePresence mode="wait">

@@ -1,10 +1,19 @@
 import path from "node:path";
 import { cookies } from "next/headers";
+import pela from "../contract.json";
+import { importSeedNotes, notesKey } from "./notes.js";
 import { openRepo } from "./profiles.js";
 import { SESSION_COOKIE, getSecret, verifySession } from "./session.js";
 
-export const repo = () =>
-  (globalThis.__pelaRepo ??= openRepo(process.env.DB_PATH || path.join(process.cwd(), "pela.db")));
+export const SEED_NOTES_FILE = ".pela-seed-notes.json";
+
+function openDefaultRepo() {
+  const r = openRepo(process.env.DB_PATH || path.join(process.cwd(), "pela.db"), { notesKey: notesKey() });
+  importSeedNotes(r.notes, path.join(process.cwd(), SEED_NOTES_FILE), pela);
+  return r;
+}
+
+export const repo = () => (globalThis.__pelaRepo ??= openDefaultRepo());
 
 export const ok = (data, status = 200) => Response.json({ success: true, data, error: null }, { status });
 export const fail = (error, status, details) =>

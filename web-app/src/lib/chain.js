@@ -53,3 +53,10 @@ export async function loadLogs(petId) {
   const logs = await Promise.all(ids.map(async (id) => ({ ...(await read("getCareLog", [id])), id: Number(id) })));
   return logs.filter((log) => log.active).reverse();
 }
+
+export async function petAccess(petId, address) {
+  const id = BigInt(petId);
+  const [pet, roles, assigned] = await Promise.all([read("getPet", [id]), getRoles(address), read("isAssigned", [id, address])]);
+  const owner = pet.owner.toLowerCase() === address.toLowerCase();
+  return { pet, roles, owner, assigned, canRead: owner || roles.admin || assigned, canWrite: pet.active && (roles.admin || (roles.editor && assigned)) };
+}

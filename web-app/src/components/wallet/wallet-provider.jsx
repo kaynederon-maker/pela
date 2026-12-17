@@ -21,6 +21,7 @@ const FRIENDLY_ERRORS = {
   PetNotFound: "Pet not found.",
   LogNotFound: "Care log not found.",
   InvalidLength: "Text is empty or too long.",
+  InvalidNoteHash: "The stamp note is missing.",
   EnforcedPause: "Pela is paused by an admin right now.",
   InvalidBirthDate: "The birthday can't be in the future.",
   LastAdmin: "You're the only admin left. Make someone else admin first.",
