@@ -2,7 +2,9 @@ const { expect } = require("chai");
 const { ethers } = require("hardhat");
 const { loadFixture } = require("@nomicfoundation/hardhat-toolbox/network-helpers");
 
-const Kind = { Vaccination: 0, Meal: 1, Training: 2 };
+const Kind = { Vaccination: 0, Meal: 1, Training: 2, Checkup: 3 };
+const SALT = ethers.id("test-salt");
+const h = (note, salt = SALT) => ethers.solidityPackedKeccak256(["bytes32", "string"], [salt, note]);
 
 async function deployFixture() {
   const [admin, vet, owner, stranger, otherVet] = await ethers.getSigners();
@@ -19,7 +21,7 @@ async function withPechi() {
   const ctx = await deployFixture();
   await ctx.pela.connect(ctx.owner).registerPet("Pechi", "Belgian Malinois", 0);
   await ctx.pela.connect(ctx.owner).setEditor(1, ctx.vet.address, true);
-  await ctx.pela.connect(ctx.vet).addCareLog(1, Kind.Vaccination, "Rabies shot");
+  await ctx.pela.connect(ctx.vet).addCareLog(1, Kind.Vaccination, h("Rabies shot"));
   return ctx;
 }
 
@@ -57,17 +59,17 @@ describe("Pela", () => {
   describe("CareLog CRUD", () => {
     it("assigned editor adds, updates and deletes a log", async () => {
       const { pela, vet } = await loadFixture(withPechi);
-      expect((await pela.getCareLog(1)).note).to.equal("Rabies shot");
+      expect((await pela.getCareLog(1)).noteHash).to.equal(h("Rabies shot"));
 
-      await pela.connect(vet).updateCareLog(1, Kind.Training, "Heel drill done");
+      await pela.connect(vet).updateCareLog(1, Kind.Training, h("Heel drill done"));
       const log = await pela.getCareLog(1);
-      expect(log.note).to.equal("Heel drill done");
+      expect(log.noteHash).to.equal(h("Heel drill done"));
       expect(log.kind).to.equal(Kind.Training);
       expect(log.updatedAt).to.be.greaterThan(0n);
 
       await pela.connect(vet).deleteCareLog(1);
       expect((await pela.getCareLog(1)).active).to.equal(false);
-      await expect(pela.connect(vet).updateCareLog(1, 0, "again"))
+      await expect(pela.connect(vet).updateCareLog(1, 0, h("again")))
         .to.be.revertedWithCustomError(pela, "LogNotFound");
       expect(await pela.getPetLogIds(1)).to.deep.equal([1n]);
     });
@@ -100,19 +102,19 @@ describe("Pela", () => {
 
     it("editor must be assigned to the pet to log care", async () => {
       const { pela, otherVet, owner, stranger, EDITOR } = await loadFixture(withPechi);
-      await expect(pela.connect(otherVet).addCareLog(1, Kind.Meal, "Kibble"))
+      await expect(pela.connect(otherVet).addCareLog(1, Kind.Meal, h("Kibble")))
         .to.be.revertedWithCustomError(pela, "NotAssignedEditor");
-      await expect(pela.connect(owner).addCareLog(1, Kind.Meal, "Kibble"))
+      await expect(pela.connect(owner).addCareLog(1, Kind.Meal, h("Kibble")))
         .to.be.revertedWithCustomError(pela, "AccessControlUnauthorizedAccount")
         .withArgs(owner.address, EDITOR);
-      await expect(pela.connect(stranger).addCareLog(1, Kind.Meal, "Kibble"))
+      await expect(pela.connect(stranger).addCareLog(1, Kind.Meal, h("Kibble")))
         .to.be.revertedWithCustomError(pela, "AccessControlUnauthorizedAccount");
     });
 
     it("only the author editor or admin can edit/delete a log", async () => {
       const { pela, admin, owner, otherVet } = await loadFixture(withPechi);
       await pela.connect(owner).setEditor(1, otherVet.address, true);
-      await expect(pela.connect(otherVet).updateCareLog(1, 0, "Not mine"))
+      await expect(pela.connect(otherVet).updateCareLog(1, 0, h("Not mine")))
         .to.be.revertedWithCustomError(pela, "NotLogAuthorOrAdmin");
       await expect(pela.connect(owner).deleteCareLog(1))
         .to.be.revertedWithCustomError(pela, "NotLogAuthorOrAdmin");
@@ -122,7 +124,7 @@ describe("Pela", () => {
     it("unassigned or revoked editors lose write access to their old logs", async () => {
       const { pela, admin, vet, owner, EDITOR } = await loadFixture(withPechi);
       await pela.connect(owner).setEditor(1, vet.address, false);
-      await expect(pela.connect(vet).updateCareLog(1, 0, "x"))
+      await expect(pela.connect(vet).updateCareLog(1, 0, h("x")))
         .to.be.revertedWithCustomError(pela, "NotLogAuthorOrAdmin");
 
       await pela.connect(owner).setEditor(1, vet.address, true);
@@ -152,7 +154,7 @@ describe("Pela", () => {
     it("a retired pet's stamps are frozen, even for admin", async () => {
       const { pela, admin, vet, owner } = await loadFixture(withPechi);
       await pela.connect(owner).deactivatePet(1);
-      await expect(pela.connect(vet).updateCareLog(1, Kind.Meal, "late edit"))
+      await expect(pela.connect(vet).updateCareLog(1, Kind.Meal, h("late edit")))
         .to.be.revertedWithCustomError(pela, "PetInactive");
       await expect(pela.connect(admin).deleteCareLog(1))
         .to.be.revertedWithCustomError(pela, "PetInactive");
@@ -182,6 +184,14 @@ describe("Pela", () => {
       expect(await pela.hasRole(ADMIN, admin.address)).to.equal(false);
     });
 
+    it("rejects an empty note hash", async () => {
+      const { pela, vet } = await loadFixture(withPechi);
+      await expect(pela.connect(vet).addCareLog(1, Kind.Meal, ethers.ZeroHash))
+        .to.be.revertedWithCustomError(pela, "InvalidNoteHash");
+      await expect(pela.connect(vet).updateCareLog(1, Kind.Meal, ethers.ZeroHash))
+        .to.be.revertedWithCustomError(pela, "InvalidNoteHash");
+    });
+
     it("rejects birthdays in the future", async () => {
       const { pela, owner } = await loadFixture(withPechi);
       const nextYear = BigInt(Math.floor(Date.now() / 1000) + 365 * 24 * 3600);
@@ -189,6 +199,76 @@ describe("Pela", () => {
         .to.be.revertedWithCustomError(pela, "InvalidBirthDate");
       await expect(pela.connect(owner).updatePet(1, "Pechi", "", nextYear))
         .to.be.revertedWithCustomError(pela, "InvalidBirthDate");
+    });
+  });
+
+  describe("Audit fixes", () => {
+    it("SC-01: records who last edited or withdrew a stamp, and emits the actor", async () => {
+      const { pela, admin, vet } = await loadFixture(withPechi);
+      expect((await pela.getCareLog(1)).updatedBy).to.equal(ethers.ZeroAddress);
+
+      await expect(pela.connect(admin).updateCareLog(1, Kind.Training, h("admin change this")))
+        .to.emit(pela, "CareLogUpdated").withArgs(1, admin.address, h("Rabies shot"), h("admin change this"));
+      const log = await pela.getCareLog(1);
+      expect(log.editor).to.equal(vet.address);
+      expect(log.updatedBy).to.equal(admin.address);
+
+      await expect(pela.connect(admin).deleteCareLog(1)).to.emit(pela, "CareLogDeleted").withArgs(1, admin.address);
+      expect((await pela.getCareLog(1)).updatedBy).to.equal(admin.address);
+    });
+
+    it("SC-01: pet edits and visa changes carry the actor too", async () => {
+      const { pela, admin, owner, vet } = await loadFixture(withPechi);
+      await expect(pela.connect(admin).updatePet(1, "Pechi", "Malinois", 0)).to.emit(pela, "PetUpdated").withArgs(1, admin.address);
+      await expect(pela.connect(owner).setEditor(1, vet.address, false))
+        .to.emit(pela, "EditorAssigned").withArgs(1, vet.address, false, owner.address);
+      await expect(pela.connect(owner).deactivatePet(1)).to.emit(pela, "PetDeactivated").withArgs(1, owner.address);
+    });
+
+    it("SC-02: revoking the Editor role voids every visa; re-granting the role does not bring them back", async () => {
+      const { pela, admin, vet, owner, EDITOR } = await loadFixture(withPechi);
+      await pela.connect(owner).registerPet("Bella", "Mixed", 0);
+      await pela.connect(owner).setEditor(2, vet.address, true);
+      expect(await pela.isAssigned(1, vet.address)).to.equal(true);
+
+      await pela.connect(admin).revokeRole(EDITOR, vet.address);
+      await pela.connect(admin).grantRole(EDITOR, vet.address);
+
+      expect(await pela.isAssigned(1, vet.address)).to.equal(false);
+      expect(await pela.isAssigned(2, vet.address)).to.equal(false);
+      await expect(pela.connect(vet).addCareLog(1, Kind.Meal, h("back again")))
+        .to.be.revertedWithCustomError(pela, "NotAssignedEditor");
+      await expect(pela.connect(vet).updateCareLog(1, Kind.Meal, h("edit old stamp")))
+        .to.be.revertedWithCustomError(pela, "NotLogAuthorOrAdmin");
+      await expect(pela.connect(vet).deleteCareLog(1))
+        .to.be.revertedWithCustomError(pela, "NotLogAuthorOrAdmin");
+
+      await pela.connect(owner).setEditor(1, vet.address, true);
+      expect(await pela.isAssigned(1, vet.address)).to.equal(true);
+      expect(await pela.isAssigned(2, vet.address)).to.equal(false);
+      await expect(pela.connect(vet).addCareLog(1, Kind.Meal, h("owner said yes"))).to.emit(pela, "CareLogAdded");
+    });
+
+    it("SC-02: renouncing the Editor role also voids visas", async () => {
+      const { pela, admin, vet, EDITOR } = await loadFixture(withPechi);
+      await pela.connect(vet).renounceRole(EDITOR, vet.address);
+      await pela.connect(admin).grantRole(EDITOR, vet.address);
+      expect(await pela.isAssigned(1, vet.address)).to.equal(false);
+    });
+
+    it("SC-03: no note text is ever stored on-chain, only a salted hash", async () => {
+      const { pela, vet } = await loadFixture(withPechi);
+      const note = "Diagnosed: secret condition, owner phone 0812";
+      const salt = ethers.hexlify(ethers.randomBytes(32));
+      const tx = await pela.connect(vet).addCareLog(1, Kind.Checkup, h(note, salt));
+      const receipt = await tx.wait();
+
+      const log = await pela.getCareLog(2);
+      expect(log.noteHash).to.equal(h(note, salt));
+      expect(log.noteHash).to.not.equal(h(note));
+      const plain = ethers.hexlify(ethers.toUtf8Bytes("secret condition")).slice(2);
+      expect(tx.data.toLowerCase()).to.not.include(plain);
+      for (const l of receipt.logs) expect(l.data.toLowerCase()).to.not.include(plain);
     });
   });
 });

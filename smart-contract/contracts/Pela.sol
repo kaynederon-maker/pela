@@ -8,7 +8,6 @@ contract Pela is AccessControl, Pausable {
     bytes32 public constant VIEWER_ROLE = keccak256("VIEWER_ROLE");
 
     uint256 public constant MAX_NAME = 64;
-    uint256 public constant MAX_NOTE = 280;
 
     enum CareKind { Vaccination, Meal, Training, Checkup, Grooming, Other }
 
@@ -25,9 +24,10 @@ contract Pela is AccessControl, Pausable {
         uint256 petId;
         address editor;
         CareKind kind;
-        string note;
+        bytes32 noteHash;
         uint64 timestamp;
         uint64 updatedAt;
+        address updatedBy;
         bool active;
     }
 
@@ -39,15 +39,16 @@ contract Pela is AccessControl, Pausable {
     mapping(uint256 => CareLog) private _logs;
     mapping(address => uint256[]) private _ownerPets;
     mapping(uint256 => uint256[]) private _petLogs;
-    mapping(uint256 => mapping(address => bool)) public isAssigned;
+    mapping(address => uint64) public editorEpoch;
+    mapping(uint256 => mapping(address => uint64)) private _visas;
 
     event PetRegistered(uint256 indexed petId, address indexed owner, string name);
-    event PetUpdated(uint256 indexed petId);
-    event PetDeactivated(uint256 indexed petId);
-    event EditorAssigned(uint256 indexed petId, address indexed editor, bool assigned);
-    event CareLogAdded(uint256 indexed logId, uint256 indexed petId, address indexed editor, CareKind kind);
-    event CareLogUpdated(uint256 indexed logId);
-    event CareLogDeleted(uint256 indexed logId);
+    event PetUpdated(uint256 indexed petId, address indexed by);
+    event PetDeactivated(uint256 indexed petId, address indexed by);
+    event EditorAssigned(uint256 indexed petId, address indexed editor, bool assigned, address indexed by);
+    event CareLogAdded(uint256 indexed logId, uint256 indexed petId, address indexed editor, CareKind kind, bytes32 noteHash);
+    event CareLogUpdated(uint256 indexed logId, address indexed by, bytes32 oldNoteHash, bytes32 newNoteHash);
+    event CareLogDeleted(uint256 indexed logId, address indexed by);
 
     error PetNotFound(uint256 petId);
     error PetInactive(uint256 petId);
@@ -57,6 +58,7 @@ contract Pela is AccessControl, Pausable {
     error NotLogAuthorOrAdmin();
     error NotAnEditor(address account);
     error InvalidLength();
+    error InvalidNoteHash();
     error InvalidBirthDate();
     error LastAdmin();
 
@@ -112,7 +114,7 @@ contract Pela is AccessControl, Pausable {
         p.name = name;
         p.breed = breed;
         p.birthDate = birthDate;
-        emit PetUpdated(petId);
+        emit PetUpdated(petId, msg.sender);
     }
 
     function deactivatePet(uint256 petId)
@@ -122,7 +124,7 @@ contract Pela is AccessControl, Pausable {
         onlyPetOwnerOrAdmin(petId)
     {
         _pets[petId].active = false;
-        emit PetDeactivated(petId);
+        emit PetDeactivated(petId, msg.sender);
     }
 
     function setEditor(uint256 petId, address editor, bool assigned)
@@ -132,40 +134,49 @@ contract Pela is AccessControl, Pausable {
         onlyPetOwnerOrAdmin(petId)
     {
         if (assigned && !hasRole(EDITOR_ROLE, editor)) revert NotAnEditor(editor);
-        isAssigned[petId][editor] = assigned;
-        emit EditorAssigned(petId, editor, assigned);
+        _visas[petId][editor] = assigned ? editorEpoch[editor] + 1 : 0;
+        emit EditorAssigned(petId, editor, assigned, msg.sender);
     }
 
-    function addCareLog(uint256 petId, CareKind kind, string calldata note)
+    function isAssigned(uint256 petId, address editor) public view returns (bool) {
+        uint64 visa = _visas[petId][editor];
+        return visa != 0 && visa == editorEpoch[editor] + 1;
+    }
+
+    function addCareLog(uint256 petId, CareKind kind, bytes32 noteHash)
         external
         whenNotPaused
         onlyRole(EDITOR_ROLE)
         petActive(petId)
         returns (uint256 logId)
     {
-        if (!isAssigned[petId][msg.sender]) revert NotAssignedEditor();
-        _checkLen(note, MAX_NOTE, true);
+        if (!isAssigned(petId, msg.sender)) revert NotAssignedEditor();
+        if (noteHash == bytes32(0)) revert InvalidNoteHash();
         logId = ++logCount;
-        _logs[logId] = CareLog(petId, msg.sender, kind, note, uint64(block.timestamp), 0, true);
+        _logs[logId] = CareLog(petId, msg.sender, kind, noteHash, uint64(block.timestamp), 0, address(0), true);
         _petLogs[petId].push(logId);
-        emit CareLogAdded(logId, petId, msg.sender, kind);
+        emit CareLogAdded(logId, petId, msg.sender, kind, noteHash);
     }
 
-    function updateCareLog(uint256 logId, CareKind kind, string calldata note) external whenNotPaused {
+    function updateCareLog(uint256 logId, CareKind kind, bytes32 noteHash) external whenNotPaused {
         CareLog storage l = _activeLog(logId);
         _requireLogAuthority(l);
-        _checkLen(note, MAX_NOTE, true);
+        if (noteHash == bytes32(0)) revert InvalidNoteHash();
+        bytes32 oldNoteHash = l.noteHash;
         l.kind = kind;
-        l.note = note;
+        l.noteHash = noteHash;
         l.updatedAt = uint64(block.timestamp);
-        emit CareLogUpdated(logId);
+        l.updatedBy = msg.sender;
+        emit CareLogUpdated(logId, msg.sender, oldNoteHash, noteHash);
     }
 
     function deleteCareLog(uint256 logId) external whenNotPaused {
         CareLog storage l = _activeLog(logId);
         _requireLogAuthority(l);
         l.active = false;
-        emit CareLogDeleted(logId);
+        l.updatedAt = uint64(block.timestamp);
+        l.updatedBy = msg.sender;
+        emit CareLogDeleted(logId, msg.sender);
     }
 
     function getPet(uint256 petId) external view petExists(petId) returns (Pet memory) {
@@ -197,7 +208,7 @@ contract Pela is AccessControl, Pausable {
         if (
             l.editor != msg.sender ||
             !hasRole(EDITOR_ROLE, msg.sender) ||
-            !isAssigned[l.petId][msg.sender]
+            !isAssigned(l.petId, msg.sender)
         ) revert NotLogAuthorOrAdmin();
     }
 
@@ -219,5 +230,6 @@ contract Pela is AccessControl, Pausable {
         if (role == DEFAULT_ADMIN_ROLE && adminCount == 1 && hasRole(role, account)) revert LastAdmin();
         revoked = super._revokeRole(role, account);
         if (revoked && role == DEFAULT_ADMIN_ROLE) adminCount--;
+        if (revoked && role == EDITOR_ROLE) editorEpoch[account]++;
     }
 }

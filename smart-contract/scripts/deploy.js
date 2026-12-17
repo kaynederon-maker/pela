@@ -7,6 +7,12 @@ const Kind = { Vaccination: 0, Meal: 1, Training: 2 };
 
 const send = async (txPromise) => (await txPromise).wait();
 
+function sealNote(petId, note) {
+  const salt = ethers.hexlify(ethers.randomBytes(32));
+  const hash = ethers.solidityPackedKeccak256(["bytes32", "string"], [salt, note]);
+  return { petId, note, salt, hash };
+}
+
 async function main() {
   const signers = await ethers.getSigners();
   const admin = signers[0];
@@ -35,8 +41,11 @@ async function main() {
   await send(asOwner.setEditor(2, vet.address, true));
 
   const asVet = pela.connect(vet);
-  await send(asVet.addCareLog(1, Kind.Training, "Nailed the recall drill. Very proud boy."));
-  await send(asVet.addCareLog(2, Kind.Vaccination, "Rabies booster given."));
+  const seedNotes = [
+    { ...sealNote(1, "Nailed the recall drill. Very proud boy."), kind: Kind.Training },
+    { ...sealNote(2, "Rabies booster given."), kind: Kind.Vaccination },
+  ];
+  for (const s of seedNotes) await send(asVet.addCareLog(s.petId, s.kind, s.hash));
   console.log(`Seeded Pechi & Bella. admin=${admin.address} vet=${vet.address} owner=${owner.address}`);
 
   const { abi } = await artifacts.readArtifact("Pela");
@@ -45,6 +54,10 @@ async function main() {
   fs.mkdirSync(path.dirname(webOut), { recursive: true });
   fs.writeFileSync(webOut, JSON.stringify({ address, chainId: Number(chainId), abi }, null, 2));
   console.log(`ABI + address written to ${webOut}`);
+
+  const seedOut = path.join(__dirname, "..", "..", "web-app", ".pela-seed-notes.json");
+  fs.writeFileSync(seedOut, JSON.stringify({ chainId: Number(chainId), address, author: vet.address, notes: seedNotes }, null, 2));
+  console.log(`Seed stamp notes written to ${seedOut}; the web server imports and encrypts them on its next start`);
 
   if (!local) {
     const record = path.join(__dirname, "..", "deployments", `${network.name}.json`);

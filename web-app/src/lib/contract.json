@@ -1,6 +1,6 @@
 {
-  "address": "0xdC62b97204066efFC834724D8261ef312839c08f",
-  "chainId": 11155111,
+  "address": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+  "chainId": 31337,
   "abi": [
     {
       "inputs": [
@@ -52,6 +52,11 @@
     {
       "inputs": [],
       "name": "InvalidLength",
+      "type": "error"
+    },
+    {
+      "inputs": [],
+      "name": "InvalidNoteHash",
       "type": "error"
     },
     {
@@ -144,6 +149,12 @@
           "internalType": "enum Pela.CareKind",
           "name": "kind",
           "type": "uint8"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "noteHash",
+          "type": "bytes32"
         }
       ],
       "name": "CareLogAdded",
@@ -157,6 +168,12 @@
           "internalType": "uint256",
           "name": "logId",
           "type": "uint256"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "by",
+          "type": "address"
         }
       ],
       "name": "CareLogDeleted",
@@ -170,6 +187,24 @@
           "internalType": "uint256",
           "name": "logId",
           "type": "uint256"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "by",
+          "type": "address"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "oldNoteHash",
+          "type": "bytes32"
+        },
+        {
+          "indexed": false,
+          "internalType": "bytes32",
+          "name": "newNoteHash",
+          "type": "bytes32"
         }
       ],
       "name": "CareLogUpdated",
@@ -195,6 +230,12 @@
           "internalType": "bool",
           "name": "assigned",
           "type": "bool"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "by",
+          "type": "address"
         }
       ],
       "name": "EditorAssigned",
@@ -221,6 +262,12 @@
           "internalType": "uint256",
           "name": "petId",
           "type": "uint256"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "by",
+          "type": "address"
         }
       ],
       "name": "PetDeactivated",
@@ -259,6 +306,12 @@
           "internalType": "uint256",
           "name": "petId",
           "type": "uint256"
+        },
+        {
+          "indexed": true,
+          "internalType": "address",
+          "name": "by",
+          "type": "address"
         }
       ],
       "name": "PetUpdated",
@@ -393,19 +446,6 @@
     },
     {
       "inputs": [],
-      "name": "MAX_NOTE",
-      "outputs": [
-        {
-          "internalType": "uint256",
-          "name": "",
-          "type": "uint256"
-        }
-      ],
-      "stateMutability": "view",
-      "type": "function"
-    },
-    {
-      "inputs": [],
       "name": "VIEWER_ROLE",
       "outputs": [
         {
@@ -430,9 +470,9 @@
           "type": "uint8"
         },
         {
-          "internalType": "string",
-          "name": "note",
-          "type": "string"
+          "internalType": "bytes32",
+          "name": "noteHash",
+          "type": "bytes32"
         }
       ],
       "name": "addCareLog",
@@ -488,6 +528,25 @@
     {
       "inputs": [
         {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        }
+      ],
+      "name": "editorEpoch",
+      "outputs": [
+        {
+          "internalType": "uint64",
+          "name": "",
+          "type": "uint64"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
           "internalType": "uint256",
           "name": "logId",
           "type": "uint256"
@@ -513,9 +572,9 @@
               "type": "uint8"
             },
             {
-              "internalType": "string",
-              "name": "note",
-              "type": "string"
+              "internalType": "bytes32",
+              "name": "noteHash",
+              "type": "bytes32"
             },
             {
               "internalType": "uint64",
@@ -526,6 +585,11 @@
               "internalType": "uint64",
               "name": "updatedAt",
               "type": "uint64"
+            },
+            {
+              "internalType": "address",
+              "name": "updatedBy",
+              "type": "address"
             },
             {
               "internalType": "bool",
@@ -695,12 +759,12 @@
       "inputs": [
         {
           "internalType": "uint256",
-          "name": "",
+          "name": "petId",
           "type": "uint256"
         },
         {
           "internalType": "address",
-          "name": "",
+          "name": "editor",
           "type": "address"
         }
       ],
@@ -888,9 +952,9 @@
           "type": "uint8"
         },
         {
-          "internalType": "string",
-          "name": "note",
-          "type": "string"
+          "internalType": "bytes32",
+          "name": "noteHash",
+          "type": "bytes32"
         }
       ],
       "name": "updateCareLog",

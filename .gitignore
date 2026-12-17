@@ -11,3 +11,4 @@ web-app/*.db
 web-app/next-env.d.ts
 install-pela.ps1
 web-app/AGENTS.md
+web-app/.pela-seed-notes.json
