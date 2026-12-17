@@ -33,7 +33,9 @@ The website people use, plus the small API behind it. Next.js 16, React 19, Tail
 | `POST /api/auth/logout` | `src/app/api/auth/logout/route.js` | Ends the session |
 | `GET /api/me` | `src/app/api/me/route.js` | Who's signed in, and their profile |
 | `GET /api/profiles` | `src/app/api/profiles/route.js` | All profiles (admins only) |
-| `GET`, `PUT`, `DELETE /api/profiles/:address` | `src/app/api/profiles/[address]/route.js` | Read, save or delete one profile |
+| `GET`, `PUT`, `DELETE /api/profiles/:address` | `src/app/api/profiles/[address]/route.js` | Read (signed in only; email only for yourself or admins), save or delete one profile |
+| `POST /api/notes` | `src/app/api/notes/route.js` | Stores a stamp note before its hash goes on-chain (vets with a valid visa, or admins) |
+| `GET /api/pets/:id/notes` | `src/app/api/pets/[id]/notes/route.js` | Notes of a pet's live stamps (owner, its vets, admins); deletes notes of withdrawn stamps |
 
 ## Components
 
@@ -55,12 +57,17 @@ The website people use, plus the small API behind it. Next.js 16, React 19, Tail
 | `lib/chain.js` | Reads the contract (pets, stamps, roles) |
 | `lib/contract.json` | Contract address and ABI, written by the deploy script |
 | `lib/client-api.js` | Calls the API from the browser |
+| `lib/notes.js` | Salt and fingerprint (`keccak256(salt ‖ note)`) for stamp notes, shared by browser and server |
 | `lib/utils.js` | Class-name helper |
 | `lib/server/api.js` | Response format, session lookup, error handling |
 | `lib/server/auth.js` | Checks Sign-In with Ethereum messages |
 | `lib/server/session.js` | Signs and checks the session cookie |
 | `lib/server/profiles.js` | SQLite storage for profiles and sign-in codes |
 | `lib/server/ratelimit.js` | Limits how often each client can call the API |
+| `lib/server/notes.js` | Encrypted (AES-256-GCM) storage for stamp notes, and the seed import |
+| `lib/server/config.js` | Production settings checks (`APP_DOMAIN` and friends) |
+| `instrumentation.js` | Refuses to start in production when a required setting is missing |
+| `next.config.mjs` | Security headers: CSP, frame blocking, HSTS |
 
 ## Commands
 

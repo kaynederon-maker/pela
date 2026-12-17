@@ -125,17 +125,19 @@ test("rateLimit allows up to the limit per window", () => {
   assert.equal(rateLimit("t", 3, 1000, now + 1000), true);
 });
 
-test("clientIp only trusts X-Forwarded-For behind a known proxy", () => {
-  const req = { headers: new Headers({ "x-forwarded-for": "203.0.113.7, 10.0.0.1" }) };
-  const before = process.env.TRUST_PROXY;
-  try {
-    delete process.env.TRUST_PROXY;
-    assert.equal(clientIp(req), "local");
-    process.env.TRUST_PROXY = "1";
-    assert.equal(clientIp(req), "203.0.113.7");
-    assert.equal(clientIp({ headers: new Headers() }), "local");
-  } finally {
-    if (before === undefined) delete process.env.TRUST_PROXY;
-    else process.env.TRUST_PROXY = before;
-  }
+test("clientIp only trusts X-Forwarded-For behind a known proxy, and takes the hop the proxy added", () => {
+  const spoofed = { headers: new Headers({ "x-forwarded-for": "1.2.3.4, 203.0.113.7" }) };
+  assert.equal(clientIp(spoofed, {}), "local");
+  assert.equal(clientIp(spoofed, { TRUST_PROXY: "1" }), "203.0.113.7");
+  assert.equal(clientIp({ headers: new Headers() }, { TRUST_PROXY: "1" }), "local");
+});
+
+test("rateLimit can't be reset by flooding it with new keys", () => {
+  const now = 9_000_000;
+  for (let i = 0; i < 3; i++) rateLimit("victim-bucket", 3, 60_000, now);
+  assert.equal(rateLimit("victim-bucket", 3, 60_000, now), false);
+  for (let i = 0; i < 10_050; i++) rateLimit(`flood-${i}`, 3, 60_000, now);
+  assert.equal(rateLimit("victim-bucket", 3, 60_000, now), false, "existing limits survive a key flood");
+  assert.equal(rateLimit("fresh-key", 3, 60_000, now), false, "new keys are refused while the table is full");
+  assert.equal(rateLimit("fresh-key", 3, 60_000, now + 60_000), true, "expired entries are pruned");
 });

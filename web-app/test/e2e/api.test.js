@@ -6,6 +6,7 @@ import { createSiweMessage } from "viem/siwe";
 const BASE = process.env.PELA_URL ?? "http://localhost:3000";
 const admin = privateKeyToAccount("0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80");
 const owner = privateKeyToAccount("0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a");
+const stranger = privateKeyToAccount("0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6");
 
 async function call(path, { method = "GET", body, cookie } = {}) {
   const res = await fetch(BASE + path, {
@@ -51,7 +52,11 @@ test("wallet login, profile CRUD and role checks", async () => {
   assert.equal(r.json.data.displayName, profile.displayName);
 
   assert.equal((await call(path, { cookie })).json.data.email, profile.email);
-  assert.equal((await call(path)).json.data.email, undefined, "email hidden from the public");
+  assert.equal((await call(path)).status, 401, "Web vuln-01: profiles are not readable without signing in");
+  const { cookie: strangerCookie } = await signIn(stranger);
+  r = await call(path, { cookie: strangerCookie });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.data.email, undefined, "email hidden from other signed-in users");
 
   r = await call(path, { method: "PUT", body: { ...profile, bio: "Updated" }, cookie });
   assert.equal(r.json.data.bio, "Updated");
@@ -68,9 +73,19 @@ test("wallet login, profile CRUD and role checks", async () => {
   assert.equal(r.status, 200);
   assert.ok(r.json.data.items.some((p) => p.address === me));
   assert.equal((await call(path, { method: "DELETE", cookie: adminCookie })).status, 200);
-  assert.equal((await call(path)).status, 404);
+  assert.equal((await call(path, { cookie: adminCookie })).status, 404);
 
   assert.equal((await call("/api/profiles/not-an-address")).status, 400);
 
   await call("/api/auth/logout", { method: "POST", cookie });
+});
+
+test("security headers are sent and the framework isn't advertised", async () => {
+  const res = await fetch(BASE + "/");
+  const csp = res.headers.get("content-security-policy") ?? "";
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /object-src 'none'/);
+  assert.equal(res.headers.get("x-frame-options"), "DENY");
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.get("x-powered-by"), null);
 });

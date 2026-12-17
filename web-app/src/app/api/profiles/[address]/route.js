@@ -14,9 +14,12 @@ async function target(params) {
 export const GET = handle(async (_req, { params }) => {
   const address = await target(params);
   if (!address) return fail("Invalid wallet address", 400);
+  const me = await sessionAddress();
+  if (!me) return fail("Please sign in", 401);
+  if (!rateLimit(`profile-read:${me}`, 120)) return fail("Too many requests, slow down a little", 429);
   const profile = repo().get(address);
   if (!profile) return fail("Profile not found", 404);
-  return ok((await canManage(await sessionAddress(), address)) ? profile : publicProfile(profile));
+  return ok((await canManage(me, address)) ? profile : publicProfile(profile));
 });
 
 export const PUT = handle(async (req, { params }) => {

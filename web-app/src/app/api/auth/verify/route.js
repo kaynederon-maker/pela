@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { verifySiweLogin } from "@/lib/server/auth";
 import { chain } from "@/lib/chain";
+import { appDomain } from "@/lib/server/config";
 import { clientIp, rateLimit } from "@/lib/server/ratelimit";
 import { SESSION_COOKIE, SESSION_TTL_S, getSecret, signSession } from "@/lib/server/session";
 import { fail, handle, ok, repo } from "@/lib/server/api";
@@ -12,7 +13,7 @@ export const POST = handle(async (req) => {
   const address = await verifySiweLogin({
     message: body?.message,
     signature: body?.signature,
-    domain: process.env.APP_DOMAIN || req.headers.get("host"),
+    domain: appDomain(req),
     chainId: chain.id,
     consumeNonce: (nonce) => repo().consumeNonce(nonce),
   });
